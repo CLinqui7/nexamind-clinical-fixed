@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { normalizeData } from '../../src/data.js';
 import {
   adverseFormDefaults,
+  addMedication,
   archiveClinicalRecord,
   labFormDefaults,
   medicationFormDefaults,
@@ -39,6 +40,27 @@ test('medication doses accept clinically useful hyphenated schedules', () => {
   assert.equal(normalizeDoseValue('0,5'), 0.5);
   assert.throws(() => normalizeDoseValue('uno-dos'), /dosis válida/);
   assert.throws(() => normalizeDoseValue('0-0'), /mayor que cero/);
+});
+
+test('medications can be added, reloaded and corrected without a dose', () => {
+  let data = baseData();
+  const draft = { ...medicationFormDefaults(data.patients[0]), name: 'Sin dosis (QA)', doseValue: '   ' };
+  const added = addMedication(data, 'patient', draft);
+  data = normalizeData(JSON.parse(JSON.stringify(added.data)));
+  let medication = data.patients[0].medications.find(item => item.id === added.medicationId);
+  assert.equal(medication.doseValue, null);
+  assert.equal(medication.dose, 'Dosis no registrada');
+  assert.equal(medicationFormDefaults(data.patients[0], medication).doseValue, '');
+  data = updateMedication(data, 'patient', { ...medicationFormDefaults(data.patients[0], medication), doseValue: 5 }).data;
+  medication = data.patients[0].medications.find(item => item.id === added.medicationId);
+  assert.equal(medication.dose, '5 mg');
+  data = updateMedication(data, 'patient', { ...medicationFormDefaults(data.patients[0], medication), doseValue: '' }).data;
+  medication = normalizeData(JSON.parse(JSON.stringify(data))).patients[0].medications.find(item => item.id === added.medicationId);
+  assert.equal(medication.doseValue, null);
+  assert.equal(medication.dose, 'Dosis no registrada');
+  assert.equal(medication.corrections.at(-1).before.dose, '5 mg');
+  assert.throws(() => addMedication(data, 'patient', { ...draft, doseValue: 'abc' }), /dosis válida/);
+  assert.throws(() => normalizeDoseValue(''), /dosis válida/);
 });
 
 test('clinical records can be corrected while retaining their prior version', () => {

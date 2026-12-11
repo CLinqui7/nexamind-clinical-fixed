@@ -22,11 +22,12 @@ function cleanText(value) {
   return String(value ?? '').trim();
 }
 
-export function normalizeDoseValue(value) {
+export function normalizeDoseValue(value, { allowEmpty = false } = {}) {
   const normalized = cleanText(value)
     .replace(/[\u2012-\u2015]/g, '-')
     .replace(/,/g, '.')
     .replace(/\s+/g, '');
+  if (!normalized && allowEmpty) return null;
   if (!normalized || !/^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)*$/.test(normalized)) {
     throw new Error('Escribe una dosis válida. Puede usar números y guiones, por ejemplo 1-2 o 1-0-1.');
   }
@@ -466,10 +467,11 @@ export function updatePatientProfile(data, patientId, draft) {
 
 export function addMedication(data, patientId, draft) {
   const name = cleanText(draft.name);
-  const doseValue = normalizeDoseValue(draft.doseValue);
+  const doseValue = normalizeDoseValue(draft.doseValue, { allowEmpty: true });
   if (!name) throw new Error('Escribe el nombre del medicamento.');
   const date = clinicalDateIso(draft.startDate);
   const doseUnit = cleanText(draft.doseUnit) || 'mg';
+  const dose = doseValue === null ? 'Dosis no registrada' : `${doseValue} ${doseUnit}`;
   const medicationId = uid('medication');
   const actor = data.settings?.activeUserId || null;
   const frequency = draft.frequency === 'otra' ? cleanText(draft.customFrequency) : draft.frequency || 'una vez al día';
@@ -479,7 +481,7 @@ export function addMedication(data, patientId, draft) {
     class: draft.class || 'Otro',
     doseValue,
     doseUnit,
-    dose: `${doseValue} ${doseUnit}`,
+    dose,
     frequency,
     frequencySlots: frequencySlotsFor(draft.frequency, draft.customFrequency),
     customFrequency: draft.frequency === 'otra' ? cleanText(draft.customFrequency) : '',
@@ -501,7 +503,7 @@ export function addMedication(data, patientId, draft) {
     reportedNotes: '',
     events: [{ id: uid('medevent'), type: 'created', date, actorId: actor, reason: 'Inicio del medicamento' }],
     doseHistory: [{
-      id: uid('dose'), date, doseValue, doseUnit, dose: `${doseValue} ${doseUnit}`,
+      id: uid('dose'), date, doseValue, doseUnit, dose,
       reason: 'Inicio del medicamento', notes: cleanText(draft.notes),
     }],
   };
@@ -518,7 +520,7 @@ export function addMedication(data, patientId, draft) {
         {
           date,
           type: 'medication',
-          title: `Inicio de ${name} ${doseValue} ${doseUnit}`,
+          title: `Inicio de ${name} · ${dose}`,
           detail: `${medication.frequency}. Indicación: ${medication.indication}.${medication.notes ? ` ${medication.notes}` : ''}`,
         },
       ],
@@ -532,14 +534,14 @@ export function updateMedication(data, patientId, draft) {
   const previous = patient?.medications?.find(item => item.id === draft.id);
   if (!previous || previous.archivedAt) throw new Error('El medicamento ya no está disponible para editarse.');
   const name = cleanText(draft.name);
-  const doseValue = normalizeDoseValue(draft.doseValue);
+  const doseValue = normalizeDoseValue(draft.doseValue, { allowEmpty: true });
   if (!name) throw new Error('Escribe el nombre del medicamento.');
   const timestamp = nowIso();
   const actor = data.settings?.activeUserId || null;
   const doseUnit = cleanText(draft.doseUnit) || 'mg';
   const frequency = draft.frequency === 'otra' ? cleanText(draft.customFrequency) : draft.frequency || 'una vez al día';
   if (!frequency) throw new Error('Escribe la frecuencia del medicamento.');
-  const dose = `${doseValue} ${doseUnit}`;
+  const dose = doseValue === null ? 'Dosis no registrada' : `${doseValue} ${doseUnit}`;
   const correction = {
     at: timestamp,
     by: actor,

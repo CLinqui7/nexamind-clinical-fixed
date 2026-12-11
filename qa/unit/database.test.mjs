@@ -36,6 +36,7 @@ before(async()=>{
  await db.exec(fs.readFileSync('supabase/migrations/20261028060503_verify_foxpro_medication_sources.sql','utf8'));
  await db.exec(fs.readFileSync('supabase/migrations/20261028060544_group_foxpro_prescription_prefix.sql','utf8'));
  await db.exec(fs.readFileSync('supabase/migrations/20261028212050_medication_course_history.sql','utf8'));
+ await db.exec(fs.readFileSync('supabase/migrations/20261211182328_optional_medication_dose.sql','utf8'));
  for(const [name,id] of Object.entries(ids))await db.query('insert into auth.users values($1,$2,now(),$3)',[id,name+'@example.invalid',JSON.stringify({clinic_name:'QA '+name,full_name:name})]);
  await actor('owner');org=(await db.query('select public.linkare_bootstrap_v3(null) id')).rows[0].id;
  calendarIds=Object.fromEntries((await db.query('select code,id from public.linkare_calendars_v1 where organization_id=$1',[org])).rows.map(row=>[row.code,row.id]));
@@ -128,6 +129,28 @@ test('DB: secretary captures only a safe pending medication and doctor approves 
  await permissions('doctor',{patientsView:true,clinicalView:true,medicationsManage:true});d=await load();const patient=d.payload.patients.find(p=>p.id==='patient');const pending=patient.medications.find(m=>m.id===capture.id);const medications=patient.medications.map(m=>m.id===capture.id?{...m,status:'active'}:m);await save([{kind:'patient_clinical',id:'patient',expectedRevision:capture.revision,payload:{medications}}]);d=await load();const approved=d.payload.patients.find(p=>p.id==='patient').medications.find(m=>m.id===capture.id);assert.equal(approved.status,'active');assert.equal(approved.reviewedBy,ids.doctor);assert.ok(approved.reviewedAt);assert.equal(approved.events.at(-1).type,'approved');assert.equal(pending.reviewedAt,null);
  await permissions('secretary',{patientsView:true,medicationsCapture:true});d=await load();assert.equal(d.payload.patients.find(p=>p.id==='patient').medications.length,0);
 });
+test('DB: optional captured doses stay unknown and preserve clinical access controls',async()=>{
+ await actor('owner');
+ await save([{kind:'patient_admin',id:'optional-dose-patient',expectedRevision:0,payload:{name:'Optional dose QA'}}]);
+ await permissions('secretary',{patientsView:true,medicationsCapture:true});
+ let capture;
+ for(const doseValue of ['',null,undefined]){
+  capture=(await db.query('select public.linkare_capture_medication_v1($1,$2,$3::jsonb) data',[org,'optional-dose-patient',JSON.stringify({name:'Medicamento sin dosis (QA)',doseValue,doseUnit:'mg',frequency:'cada mañana',route:'oral'})])).rows[0].data;
+  assert.ok(capture.id);
+ }
+ let patient=(await load()).payload.patients.find(p=>p.id==='optional-dose-patient');
+ assert.equal(patient.medications.length,3);
+ assert.equal(patient.diagnosis,undefined);
+ for(const medication of patient.medications){assert.equal(medication.doseValue,null);assert.equal(medication.dose,'Dosis no registrada');assert.equal(medication.status,'pending_review');}
+ await permissions('doctor',{patientsView:true,clinicalView:true,medicationsManage:true});
+ patient=(await load()).payload.patients.find(p=>p.id==='optional-dose-patient');
+ await save([{kind:'patient_clinical',id:patient.id,expectedRevision:capture.revision,payload:{medications:patient.medications.map((m,i)=>i?m:{...m,doseValue:5,dose:'5 mg'})}}]);
+ assert.equal((await load()).payload.patients.find(p=>p.id===patient.id).medications[0].dose,'5 mg');
+ await actor('other');
+ await denied(()=>db.query('select public.linkare_capture_medication_v1($1,$2,$3::jsonb)',[org,patient.id,JSON.stringify({name:'Intrusión',doseValue:'',doseUnit:'mg',frequency:'cada mañana',route:'oral'})]));
+ await actor('owner');
+});
+
 test('DB: appointment confirmation and administrative review metadata are server-owned',async()=>{
  await permissions('secretary',{patientsView:true,calendarDoctorView:true,calendarDoctorEdit:true});
  await save([{kind:'appointment',id:'appointment',expectedRevision:1,payload:{calendarId:calendarIds.doctor,eventType:'appointment',patientId:'patient',start:'2026-10-01T12:00:00Z',end:'2026-10-01T12:30:00Z',status:'confirmed',adminReviewStatus:'reviewed',confirmedAt:'2000-01-01',confirmedBy:ids.other,reviewedAt:'2000-01-01',reviewedBy:ids.other}}]);
@@ -212,7 +235,8 @@ test('DB: 3, 4 and 5 sequential medications save with stale client identity meta
 });
 test('DB: patient archival is audited, cancels future appointments and respects permissions',async()=>{
  await actor('owner');
- await save([{kind:'patient_admin',id:'archive-target',expectedRevision:0,payload:{name:'Archive target'}},{kind:'patient_clinical',id:'archive-target',expectedRevision:0,payload:{diagnosis:'QA'}},{kind:'appointment',id:'archive-appointment',expectedRevision:0,payload:{calendarId:calendarIds.doctor,eventType:'appointment',patientId:'archive-target',start:'2026-12-01T12:00:00Z',end:'2026-12-01T12:30:00Z',status:'confirmed'}},{kind:'appointment',id:'archive-past-appointment',expectedRevision:0,payload:{calendarId:calendarIds.doctor,eventType:'appointment',patientId:'archive-target',start:'2026-01-01T12:00:00Z',end:'2026-01-01T12:30:00Z',status:'confirmed'}}]);
+ const futureStart=new Date(Date.now()+86400000).toISOString(),futureEnd=new Date(Date.now()+88200000).toISOString();
+ await save([{kind:'patient_admin',id:'archive-target',expectedRevision:0,payload:{name:'Archive target'}},{kind:'patient_clinical',id:'archive-target',expectedRevision:0,payload:{diagnosis:'QA'}},{kind:'appointment',id:'archive-appointment',expectedRevision:0,payload:{calendarId:calendarIds.doctor,eventType:'appointment',patientId:'archive-target',start:futureStart,end:futureEnd,status:'confirmed'}},{kind:'appointment',id:'archive-past-appointment',expectedRevision:0,payload:{calendarId:calendarIds.doctor,eventType:'appointment',patientId:'archive-target',start:'2026-01-01T12:00:00Z',end:'2026-01-01T12:30:00Z',status:'confirmed'}}]);
  await permissions('secretary',{patientsView:true,patientsEdit:false});
  await denied(()=>db.query("select public.linkare_archive_patient_v1($1,'archive-target','Duplicado')",[org]));
  await actor('owner');
