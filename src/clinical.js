@@ -1,4 +1,4 @@
-import { COMMON_ADVERSE_EFFECTS, FREQUENCIES, SCALE_CATALOG, normalizePatient } from './data.js';
+import { COMMON_ADVERSE_EFFECTS, FREQUENCIES, SCALE_CATALOG, formatMedicationDose, normalizePatient } from './data.js';
 import { normalizeDeathRecord, normalizeNotificationPreferences, patientExtensionDefaults } from './v2features.js';
 import { embeddedConsultationFee, patientConsultationFee, parseConsultationFeeInput, consultationFeeInput } from './domain/consultation-fee.js';
 import {
@@ -132,12 +132,21 @@ export function patientEditFormDefaults(patient) {
   };
 }
 
+function regimenFormDefaults(medication) {
+  const frequency = medication?.frequency || '';
+  const custom = frequency && !FREQUENCIES.includes(frequency);
+  return {
+    doseUnit: medication?.doseUnit || '',
+    frequency: custom ? 'otra' : frequency,
+    customFrequency: custom ? frequency : frequency === 'otra' ? medication.customFrequency || '' : '',
+  };
+}
+
 export function medicationFormDefaults(patient, medication = null) {
-  const customFrequency = medication && !FREQUENCIES.includes(medication.frequency) ? medication.frequency : medication?.customFrequency || '';
   return {
     id: medication?.id || '', patientId: patient?.id || '', source: medication?.source || '', name: medication?.name || '', class: medication?.class || 'ISRS', indication: medication?.indication || patient?.diagnosis || '',
-    doseValue: medication?.doseValue ?? '', doseUnit: medication?.doseUnit || 'mg', frequency: customFrequency ? 'otra' : medication?.frequency || 'una vez al día', route: medication?.route || 'oral',
-    customFrequency, frequencySlots: medication?.frequencySlots || [], startDate: medication?.source==='foxpro_verified' && !medication?.startDate ? '' : String(medication?.startDate || new Date().toISOString()).slice(0, 10), isPrimary: medication?.isPrimary ?? true, isPrn: medication?.isPrn ?? false, notes: medication?.clinicalNotes || medication?.notes || '',
+    doseValue: medication?.doseValue ?? '', ...regimenFormDefaults(medication), route: medication?.route || 'oral',
+    frequencySlots: medication?.frequencySlots || [], startDate: medication?.source==='foxpro_verified' && !medication?.startDate ? '' : String(medication?.startDate || new Date().toISOString()).slice(0, 10), isPrimary: medication?.isPrimary ?? true, isPrn: medication?.isPrn ?? false, notes: medication?.clinicalNotes || medication?.notes || '',
   };
 }
 
@@ -151,13 +160,23 @@ export function frequencySlotsFor(value, custom = '') {
   return normalized === 'otra' && cleanText(custom) ? ['custom'] : [];
 }
 
+export function medicationFrequencyFields(draft) {
+  const customFrequency = draft.frequency === 'otra' ? cleanText(draft.customFrequency) : '';
+  if (draft.frequency === 'otra' && !customFrequency) throw new Error('Escribe la frecuencia personalizada.');
+  return {
+    frequency: customFrequency || cleanText(draft.frequency),
+    customFrequency,
+    frequencySlots: frequencySlotsFor(draft.frequency, customFrequency),
+  };
+}
+
 export function doseFormDefaults(patient, medicationId = null) {
   const medication = patient?.medications?.find(item => item.id === medicationId)
     || activePrimaryMedication(patient);
   return {
     patientId: patient?.id || '', medicationId: medication?.id || '',
     currentDose: medication?.dose || 'Sin dosis registrada', newDoseValue: medication?.doseValue ?? '',
-    doseUnit: medication?.doseUnit || 'mg', frequency: medication?.frequency || 'una vez al día',
+    ...regimenFormDefaults(medication),
     effectiveDate: new Date().toISOString().slice(0, 10), reason: '', notes: '',
   };
 }
@@ -251,7 +270,6 @@ export function createPatient(data, draft) {
   const name = cleanText(draft.name);
   const diagnosis = cleanText(draft.diagnosis);
   if (!name) throw new Error('Escribe el nombre del paciente.');
-  if (!diagnosis) throw new Error('Escribe el diagnóstico principal.');
   const age = numberOrNull(draft.age);
   if (age === null || age < 0 || age > 120) throw new Error('Escribe una edad válida.');
 
@@ -337,7 +355,7 @@ export function createPatient(data, draft) {
     labs: [],
     prescriptions: [],
     timeline: [
-      { date: timestamp, type: 'context', title: 'Paciente registrado', detail: `Diagnóstico principal: ${diagnosis}.` },
+      { date: timestamp, type: 'context', title: 'Paciente registrado', detail: diagnosis ? `Diagnóstico principal: ${diagnosis}.` : 'Diagnóstico pendiente.' },
       ...(initialScore === null ? [] : [{ date: timestamp, type: 'assessment', title: `${scale.code}: ${initialScore}`, detail: 'Puntaje inicial registrado.' }]),
     ],
     notes: cleanText(draft.notes) ? [{ id: uid('note'), date: timestamp, text: cleanText(draft.notes) }] : [],
@@ -364,14 +382,13 @@ export function createPatient(data, draft) {
 
 export function updatePatientProfile(data, patientId, draft) {
   const name = cleanText(draft.name);
-  const diagnosis = cleanText(draft.diagnosis);
   if (!name) throw new Error('Escribe el nombre del paciente.');
-  if (!diagnosis) throw new Error('Escribe el diagnóstico principal.');
   const age = numberOrNull(draft.age);
   if (age === null || age < 0 || age > 120) throw new Error('Escribe una edad válida.');
   const timestamp = nowIso();
   const previous = data.patients.find(item => item.id === patientId);
   if (!previous) throw new Error('El paciente ya no está disponible.');
+  const diagnosis = cleanText(draft.diagnosis ?? previous.diagnosis);
   const vitalStatus = draft.vitalStatus || previous.vitalStatus || 'active';
   const becameDeceased = previous.vitalStatus !== 'deceased' && vitalStatus === 'deceased';
   const deathRecord = vitalStatus === 'deceased'
@@ -470,11 +487,10 @@ export function addMedication(data, patientId, draft) {
   const doseValue = normalizeDoseValue(draft.doseValue, { allowEmpty: true });
   if (!name) throw new Error('Escribe el nombre del medicamento.');
   const date = clinicalDateIso(draft.startDate);
-  const doseUnit = cleanText(draft.doseUnit) || 'mg';
-  const dose = doseValue === null ? 'Dosis no registrada' : `${doseValue} ${doseUnit}`;
+  const doseUnit = cleanText(draft.doseUnit);
+  const dose = formatMedicationDose(doseValue, doseUnit);
   const medicationId = uid('medication');
   const actor = data.settings?.activeUserId || null;
-  const frequency = draft.frequency === 'otra' ? cleanText(draft.customFrequency) : draft.frequency || 'una vez al día';
   const medication = {
     id: medicationId,
     name,
@@ -482,9 +498,7 @@ export function addMedication(data, patientId, draft) {
     doseValue,
     doseUnit,
     dose,
-    frequency,
-    frequencySlots: frequencySlotsFor(draft.frequency, draft.customFrequency),
-    customFrequency: draft.frequency === 'otra' ? cleanText(draft.customFrequency) : '',
+    ...medicationFrequencyFields(draft),
     route: draft.route || 'oral',
     indication: cleanText(draft.indication) || 'Sin indicación registrada',
     startDate: date,
@@ -521,7 +535,7 @@ export function addMedication(data, patientId, draft) {
           date,
           type: 'medication',
           title: `Inicio de ${name} · ${dose}`,
-          detail: `${medication.frequency}. Indicación: ${medication.indication}.${medication.notes ? ` ${medication.notes}` : ''}`,
+          detail: `${medication.frequency ? medication.frequency + '. ' : ''}Indicación: ${medication.indication}.${medication.notes ? ` ${medication.notes}` : ''}`,
         },
       ],
     };
@@ -538,15 +552,13 @@ export function updateMedication(data, patientId, draft) {
   if (!name) throw new Error('Escribe el nombre del medicamento.');
   const timestamp = nowIso();
   const actor = data.settings?.activeUserId || null;
-  const doseUnit = cleanText(draft.doseUnit) || 'mg';
-  const frequency = draft.frequency === 'otra' ? cleanText(draft.customFrequency) : draft.frequency || 'una vez al día';
-  if (!frequency) throw new Error('Escribe la frecuencia del medicamento.');
-  const dose = doseValue === null ? 'Dosis no registrada' : `${doseValue} ${doseUnit}`;
+  const doseUnit = cleanText(draft.doseUnit);
+  const dose = formatMedicationDose(doseValue, doseUnit);
   const correction = {
     at: timestamp,
     by: actor,
     before: {
-      name: previous.name, class: previous.class, indication: previous.indication, dose: previous.dose,
+      name: previous.name, class: previous.class, indication: previous.indication, dose: previous.dose, doseUnit: previous.doseUnit,
       frequency: previous.frequency, route: previous.route, startDate: previous.startDate,
       isPrimary: previous.isPrimary, isPrn: previous.isPrn, clinicalNotes: previous.clinicalNotes || previous.notes || '',
     },
@@ -559,9 +571,7 @@ export function updateMedication(data, patientId, draft) {
     doseValue,
     doseUnit,
     dose,
-    frequency,
-    frequencySlots: frequencySlotsFor(draft.frequency, draft.customFrequency),
-    customFrequency: draft.frequency === 'otra' ? cleanText(draft.customFrequency) : '',
+    ...medicationFrequencyFields(draft),
     route: draft.route || 'oral',
     startDate: previous.source==='foxpro_verified' && !draft.startDate ? null : clinicalDateIso(draft.startDate),
     isPrimary: Boolean(draft.isPrimary),
@@ -577,7 +587,7 @@ export function updateMedication(data, patientId, draft) {
   const next = updatePatient(data, patientId, current => ({
     ...current,
     medications: (current.medications || []).map(item => item.id === previous.id ? updated : draft.isPrimary ? { ...item, isPrimary: false } : item),
-    timeline: [{ date: timestamp, type: 'medication', title: `Registro de ${name} corregido`, detail: `${dose} · ${frequency}.` }, ...(current.timeline || [])],
+    timeline: [{ date: timestamp, type: 'medication', title: `Registro de ${name} corregido`, detail: [dose, updated.frequency].filter(Boolean).join(' · ') + '.' }, ...(current.timeline || [])],
   }));
   return { data: next, medicationId: previous.id };
 }
@@ -588,13 +598,13 @@ export function changeMedicationDose(data, patientId, draft) {
   const existing = patient?.medications?.find(item => item.id === draft.medicationId);
   if (!existing) throw new Error('Selecciona un medicamento activo.');
   const previousValue = numberOrNull(existing.doseValue);
-  const unit = cleanText(draft.doseUnit) || existing.doseUnit || 'mg';
+  const unit = cleanText(draft.doseUnit ?? existing.doseUnit);
   const effectiveDate = clinicalDateIso(draft.effectiveDate);
   const reason = cleanText(draft.reason) || 'Ajuste clínico registrado';
   const direction = typeof newDoseValue !== 'number' || previousValue === null ? 'Cambio' : newDoseValue > previousValue ? 'Aumento' : newDoseValue < previousValue ? 'Reducción' : 'Confirmación';
-  const newDose = `${newDoseValue} ${unit}`;
+  const newDose = formatMedicationDose(newDoseValue, unit);
   const actor = data.settings?.activeUserId || null;
-  const frequency = draft.frequency === 'otra' ? cleanText(draft.customFrequency) : draft.frequency || existing.frequency;
+  const schedule = medicationFrequencyFields({ ...regimenFormDefaults(existing), ...draft });
 
   const next = updatePatient(data, patientId, current => {
     const medications = current.medications.map(item => {
@@ -604,9 +614,7 @@ export function changeMedicationDose(data, patientId, draft) {
         doseValue: newDoseValue,
         doseUnit: unit,
         dose: newDose,
-        frequency,
-        frequencySlots: frequencySlotsFor(draft.frequency, draft.customFrequency),
-        customFrequency: draft.frequency === 'otra' ? cleanText(draft.customFrequency) : '',
+        ...schedule,
         events: [...(item.events || []), { id: uid('medevent'), type: newDose === existing.dose ? 'frequency_changed' : 'dose_changed', date: effectiveDate, actorId: actor, reason }],
         doseHistory: sortedByDate([
           ...(item.doseHistory || []),

@@ -61,11 +61,16 @@ function getInitials(name = '') {
   return String(name).trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase()).join('') || 'NM';
 }
 
+export function formatMedicationDose(value, unit) {
+  if (value == null || value === '') return 'Dosis no registrada';
+  return unit ? `${value} ${unit}` : String(value);
+}
+
 function parseDose(dose = '') {
   const match = String(dose).match(/([0-9]+(?:[.,][0-9]+)?)\s*([a-zA-Zµ]+)?/);
   return {
     value: match ? Number(match[1].replace(',', '.')) : null,
-    unit: match?.[2] || 'mg',
+    unit: match?.[2] || '',
   };
 }
 
@@ -82,14 +87,16 @@ function firstDoseFromTimeline(patient) {
 
 function normalizeMedication(medication, patient, index = 0) {
   const verifiedLegacy = medication?.source === 'foxpro_verified';
-  const parsed = parseDose(medication?.dose || `${medication?.doseValue ?? ''} ${medication?.doseUnit ?? 'mg'}`);
+  const parsed = parseDose(medication?.dose);
+  const doseValue = medication?.doseValue ?? parsed.value;
+  const doseUnit = medication?.doseUnit ?? parsed.unit;
   const initial = firstDoseFromTimeline(patient);
-  const currentDose = medication?.dose || (parsed.value !== null ? `${parsed.value} ${parsed.unit}` : 'Dosis no registrada');
-  const doseHistory = Array.isArray(medication?.doseHistory) && medication.doseHistory.length
+  const currentDose = medication?.dose || formatMedicationDose(doseValue, doseUnit);
+  const doseHistory = Array.isArray(medication?.doseHistory) && (medication.doseHistory.length || medication.source === 'secretary_report')
     ? medication.doseHistory
     : [
-        ...(initial ? [{ id: `dh_${patient.id}_${index}_0`, date: initial.date, doseValue: initial.value, doseUnit: initial.unit, dose: `${initial.value} ${initial.unit}`, reason: initial.reason }] : []),
-        { id: `dh_${patient.id}_${index}_1`, date: verifiedLegacy ? (medication?.reviewedAt || null) : (medication?.startDate || patient.lastVisit || new Date().toISOString()), doseValue: parsed.value, doseUnit: parsed.unit, dose: currentDose, reason: verifiedLegacy ? 'Dosis confirmada en revisión histórica' : 'Dosis actual registrada' },
+        ...(initial ? [{ id: `dh_${patient.id}_${index}_0`, date: initial.date, doseValue: initial.value, doseUnit: initial.unit, dose: formatMedicationDose(initial.value, initial.unit), reason: initial.reason }] : []),
+        { id: `dh_${patient.id}_${index}_1`, date: verifiedLegacy ? (medication?.reviewedAt || null) : (medication?.startDate || patient.lastVisit || new Date().toISOString()), doseValue, doseUnit, dose: currentDose, reason: verifiedLegacy ? 'Dosis confirmada en revisión histórica' : 'Dosis actual registrada' },
       ].filter((item, position, array) => position === 0 || item.dose !== array[position - 1].dose);
 
   return {
@@ -97,9 +104,9 @@ function normalizeMedication(medication, patient, index = 0) {
     name: medication?.name || 'Medicamento sin nombre',
     class: medication?.class || 'Otro',
     dose: currentDose,
-    doseValue: medication?.doseValue ?? parsed.value,
-    doseUnit: medication?.doseUnit || parsed.unit,
-    frequency: medication?.frequency || 'una vez al día',
+    doseValue,
+    doseUnit,
+    frequency: medication?.frequency || '',
     frequencySlots: Array.isArray(medication?.frequencySlots) ? medication.frequencySlots : [],
     customFrequency: medication?.customFrequency || '',
     route: medication?.route || 'oral',
@@ -170,7 +177,7 @@ export function normalizePatient(patient = {}) {
       copay: patient.insurance?.copay || '',
       notes: patient.insurance?.notes || '',
     },
-    diagnosis: patient.diagnosis || (historical ? 'No registrado en la fuente histórica' : 'Diagnóstico pendiente'),
+    diagnosis: patient.diagnosis || (historical ? 'No registrado en la fuente histórica' : ''),
     diagnosisCode: patient.diagnosisCode || (historical ? 'No registrado' : 'Sin código'),
     risk: patient.risk || (historical ? 'unrecorded' : 'low'),
     status: patient.status || (historical ? 'unrecorded' : 'stable'),
@@ -180,7 +187,7 @@ export function normalizePatient(patient = {}) {
     medications,
     medication: primary || (historical ? null : {
       id: `none_${patient.id || Date.now()}`,
-      name: 'Sin medicamento', class: 'No asignado', dose: '—', doseValue: null, doseUnit: 'mg',
+      name: 'Sin medicamento', class: 'No asignado', dose: '—', doseValue: null, doseUnit: '',
       frequency: '—', startDate: patient.lastVisit || new Date().toISOString(), indication: '—', status: 'inactive', doseHistory: [],
     }),
     assessments: Array.isArray(patient.assessments) ? patient.assessments : [],

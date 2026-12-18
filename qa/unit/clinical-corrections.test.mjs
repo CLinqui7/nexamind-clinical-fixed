@@ -5,15 +5,21 @@ import {
   adverseFormDefaults,
   addMedication,
   archiveClinicalRecord,
+  changeMedicationDose,
+  createPatient,
+  doseFormDefaults,
   labFormDefaults,
   medicationFormDefaults,
   normalizeDoseValue,
+  patientEditFormDefaults,
+  patientFormDefaults,
   recordAdverseEvent,
   recordAssessment,
   recordLab,
   recordVitals,
   updateMedication,
   updatePatientDocumentMetadata,
+  updatePatientProfile,
   vitalsFormDefaults,
 } from '../../src/clinical.js';
 import { createEncounterCorrection, upsertEncounter } from '../../src/v2features.js';
@@ -51,7 +57,9 @@ test('medications can be added, reloaded and corrected without a dose', () => {
   assert.equal(medication.doseValue, null);
   assert.equal(medication.dose, 'Dosis no registrada');
   assert.equal(medicationFormDefaults(data.patients[0], medication).doseValue, '');
-  data = updateMedication(data, 'patient', { ...medicationFormDefaults(data.patients[0], medication), doseValue: 5 }).data;
+  assert.equal(medication.doseUnit, '');
+  assert.equal(medication.frequency, '');
+  data = updateMedication(data, 'patient', { ...medicationFormDefaults(data.patients[0], medication), doseValue: 5, doseUnit: 'mg' }).data;
   medication = data.patients[0].medications.find(item => item.id === added.medicationId);
   assert.equal(medication.dose, '5 mg');
   data = updateMedication(data, 'patient', { ...medicationFormDefaults(data.patients[0], medication), doseValue: '' }).data;
@@ -61,6 +69,63 @@ test('medications can be added, reloaded and corrected without a dose', () => {
   assert.equal(medication.corrections.at(-1).before.dose, '5 mg');
   assert.throws(() => addMedication(data, 'patient', { ...draft, doseValue: 'abc' }), /dosis válida/);
   assert.throws(() => normalizeDoseValue(''), /dosis válida/);
+});
+
+test('regimen selections stay empty unless explicitly chosen and can be cleared', () => {
+  let data = baseData();
+  const patient = data.patients[0];
+  const draft = medicationFormDefaults(patient);
+  assert.equal(draft.doseUnit, '');
+  assert.equal(draft.frequency, '');
+  const recorded = medicationFormDefaults(patient, patient.medications[0]);
+  assert.equal(recorded.doseUnit, 'mg');
+  assert.equal(recorded.frequency, 'una vez al día');
+  const added = addMedication(data, patient.id, { ...draft, name: 'QA', doseValue: '1-0-1', frequency: 'otra', customFrequency: 'En días alternos' });
+  data = normalizeData(added.data);
+  let med = data.patients[0].medications.find(item => item.id === added.medicationId);
+  assert.equal(med.dose, '1-0-1');
+  assert.equal(med.doseHistory[0].doseUnit, '');
+  const adjustment = doseFormDefaults(data.patients[0], med.id);
+  assert.equal(adjustment.doseUnit, '');
+  assert.equal(adjustment.frequency, 'otra');
+  assert.equal(adjustment.customFrequency, 'En días alternos');
+  data = changeMedicationDose(data, patient.id, { ...adjustment, newDoseValue: '2', doseUnit: 'mL', frequency: 'cada noche' }).data;
+  med = data.patients[0].medications.find(item => item.id === med.id);
+  assert.equal(med.dose, '2 mL');
+  assert.deepEqual(med.frequencySlots, ['night']);
+  data = updateMedication(data, patient.id, { ...medicationFormDefaults(data.patients[0], med), doseUnit: '', frequency: '' }).data;
+  med = normalizeData(data).patients[0].medications.find(item => item.id === med.id);
+  assert.equal(med.dose, '2');
+  assert.equal(med.doseUnit, '');
+  assert.equal(med.frequency, '');
+  assert.deepEqual(med.frequencySlots, []);
+  assert.equal(med.customFrequency, '');
+  assert.equal(med.corrections.at(-1).before.frequency, 'cada noche');
+  const legacy = normalizeData({patients:[{id:'old',medications:[{dose:'12 mcg'}, {dose:'3'}]}]}).patients[0].medications;
+  assert.deepEqual(legacy.map(item => [item.doseUnit,item.frequency]), [['mcg',''],['','']]);
+  const report = normalizeData({patients:[{
+    id:'reported', medications:[{source:'secretary_report',status:'pending_review',doseHistory:[]}],
+    timeline:[{type:'medication',title:'Otro medicamento · 25 mg'}],
+  }]}).patients[0].medications[0];
+  assert.deepEqual(report.doseHistory, []);
+});
+
+test('a first visit can be registered without a diagnosis and completed later', () => {
+  const draft = { ...patientFormDefaults(), name: 'Paciente QA nuevo', age: '36', diagnosis: '   ' };
+  const added = createPatient(baseData(), draft);
+  let data = normalizeData(added.data);
+  let patient = data.patients.find(item => item.id === added.patientId);
+  assert.equal(patient.diagnosis, '');
+  assert.equal(patient.timeline[0].detail, 'Diagnóstico pendiente.');
+  const edit = patientEditFormDefaults(patient);
+  assert.equal(edit.diagnosis, '');
+  data = updatePatientProfile(data, patient.id, { ...edit, phone: '70000000' }).data;
+  data = updatePatientProfile(data, patient.id, { ...edit, diagnosis: 'Diagnóstico de prueba' }).data;
+  data = updatePatientProfile(data, patient.id, { ...edit, diagnosis: undefined }).data;
+  patient = normalizeData(data).patients.find(item => item.id === added.patientId);
+  assert.equal(patient.diagnosis, 'Diagnóstico de prueba');
+  assert.throws(() => createPatient(data, { ...draft, name: '' }), /nombre/);
+  assert.throws(() => createPatient(data, { ...draft, age: '-1' }), /edad/);
 });
 
 test('clinical records can be corrected while retaining their prior version', () => {
