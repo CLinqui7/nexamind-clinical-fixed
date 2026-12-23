@@ -157,6 +157,13 @@ export function forgetAppointmentPersistenceBaseline(organizationId,appointmentI
 export function captureReportedMedication(organizationId,patientId,draft){
   return rpc('linkare_capture_medication_v1',{org:organizationId,patient_id:patientId,input:draft});
 }
+export const loadMyRxSignature = org => rpc('linkare_my_rx_signature_v1', {org});
+export const setMyRxSignature = (org, expectedId, image) => rpc('linkare_set_rx_signature_v1', {org, p_expected_id:expectedId, p_image:image});
+export const loadRxPrint = (org, patientId, rxId) => rpc('linkare_rx_print_v1', {org, p_patient_id:patientId, p_rx_id:rxId});
+export const signRx = (org, patientId, rxId, reviewToken, imageId) => rpc('linkare_sign_rx_v1', {
+  org, p_patient_id:patientId, p_rx_id:rxId, p_review_token:reviewToken, p_image_id:imageId,
+});
+
 export function loadDailyAgenda(organizationId,date){
   return rpc('linkare_daily_agenda_v1',{org:organizationId,agenda_date:date});
 }

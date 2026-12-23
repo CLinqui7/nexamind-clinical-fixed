@@ -55,6 +55,7 @@ try {
     dialog = page.getByRole('dialog', { name: 'Agregar medicamento' });
     await dialog.getByRole('textbox', { name: 'Medicamento', exact: true }).fill(medicines[index]);
     await dialog.getByRole('textbox', { name: 'Dosis', exact: true }).fill('10');
+    await dialog.getByLabel('Unidad').selectOption({label:'mg'});
     await dialog.getByLabel('Frecuencia').selectOption({ label: directions[index] });
     await dialog.getByRole('button', { name: 'Agregar medicamento', exact: true }).click();
     await page.getByText('Medicamento agregado al tratamiento.', { exact: true }).waitFor();

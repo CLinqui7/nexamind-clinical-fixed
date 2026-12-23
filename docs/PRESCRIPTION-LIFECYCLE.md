@@ -18,6 +18,12 @@ Doctor o Secretaría con `prescriptionsEdit` pueden anular una receta activa. De
 
 La impresión incluye clínica, profesional, licencia, paciente, fecha, medicamentos, indicaciones generales y espacio de firma y sello. `observations` es un campo interno y nunca se imprime. Las recetas anuladas siempre llevan la marca de anulación.
 
+## Firma del médico
+
+En **Pacientes → expediente → Recetas**, el médico emisor puede abrir **Revisar y firmar**, comprobar el paciente y las indicaciones, y pulsar **Firmar esta receta**. La firma y el sello aparecen sobre la línea de firma en la impresión y el PDF. En **Mi firma para recetas** puede subir, girar, recortar, reemplazar o retirar su foto.
+
+El servidor asocia la firma a la cuenta, la clínica y la revisión exacta de la receta. Conserva la imagen y el membrete utilizados al firmar. Una corrección requiere que el médico vuelva a revisar y firmar la nueva versión. Secretaría puede imprimir una receta ya firmada y corregirla con su permiso habitual. Una receta anulada se imprime con la marca de anulación y la línea de firma vacía.
+
 ## Compatibilidad
 
 Las recetas archivadas por versiones anteriores se interpretan como anuladas y permanecen inmutables. La migración retira el disparador anterior de archivo y lo sustituye por el ciclo de vida de anulación, sin borrar datos históricos.

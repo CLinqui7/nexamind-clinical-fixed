@@ -1,3 +1,5 @@
+import {RxSignatureDialog} from './rx-signature.js';
+import {loadRxPrint} from './services/appState.js';
 import {LearningVideo} from './learning-video.js';
 import {ActivityReport} from './activity-report.js';
 import { assignablePermissions, calendarPermissionAllowed, permissionAllowed, PERMISSION_KEYS, ROLE_LABELS, OWNER_ONLY, defaultPermissions, changePermission } from './domain/permissions.js';
@@ -2353,16 +2355,10 @@ class App extends React.Component {
     try {
       const { patientId, draft } = this.state.modal;
       const result = savePrescription(this.state.data, patientId, draft);
-      const patient = this.state.data.patients.find(item => item.id === patientId);
       const printWindow = window.open('', '_blank', 'width=920,height=980');
       const saved=await this.persistDataUpdate({data:result.data,patientTab:'prescriptions',modal:null,modalError:''},draft.id?'Corrección de receta guardada.':printWindow?'Receta guardada y abierta para impresión.':'Receta guardada. Use Imprimir en la pestaña Recetas.');
       if(!saved){printWindow?.close();return;}
-      if (printWindow && patient) {
-        printWindow.opener = null;
-    printWindow.document.open();
-        printWindow.document.write(buildPrescriptionPrintHtml(this.state.data, patient, result.prescription));
-        printWindow.document.close();
-      }
+      if (printWindow) await this.showPrescriptionPrint(printWindow,patientId,result.prescription);
     } catch (error) { this.handleFormError(error); }
   };
 
@@ -2409,32 +2405,53 @@ class App extends React.Component {
     this.persistDataUpdate({ data }, 'Recordatorio marcado como enviado.');
   };
 
-  printPrescription = (prescription, patientId = this.state.selectedPatientId) => {
-    const patient = this.state.data.patients.find(item => item.id === patientId);
-    if (!patient || !prescription) return this.notify('No se encontró la receta para imprimir.', 'danger');
-    const printWindow = window.open('', '_blank', 'width=920,height=980');
-    if (!printWindow) return this.notify('El navegador bloqueó la ventana de impresión. Permita ventanas emergentes.', 'danger');
-    printWindow.opener = null;
-    printWindow.document.open();
-    printWindow.document.write(buildPrescriptionPrintHtml(this.state.data, patient, prescription));
-    printWindow.document.close();
+  canSignPrescriptions = () => !this.state.tourSandbox && ['owner','doctor'].includes(this.activeUser()?.role) && this.can('prescriptionsCreate');
+
+  openRxSignature = (patientId=null,rxId=null) => {
+    if(!this.canSignPrescriptions())return this.permissionDenied();
+    this.setState({modal:{type:'rxSignature',patientId,rxId},modalError:''});
   };
 
-  savePrescriptionPdf = async (prescription, patientId = this.state.selectedPatientId) => {
-    if (this.state.prescriptionPdfBusyId) return;
-    let patient = this.state.data.patients.find(item => item.id === patientId);
-    if (!patient || !prescription) return this.notify('No se encontró la receta para guardar como PDF.', 'danger');
-    this.setState({ prescriptionPdfBusyId: prescription.id });
-    try {
-      await this.refreshProfileAssets({ required: false });
-      patient = this.state.data.patients.find(item => item.id === patientId) || patient;
-      const filename = await downloadPrescriptionPdf(this.state.data, patient, prescription);
-      this.notify(`PDF descargado: ${filename}`);
-    } catch (error) {
-      this.notify(error instanceof Error ? error.message : 'No se pudo generar el PDF de la receta.', 'danger');
-    } finally {
-      this.setState({ prescriptionPdfBusyId: null });
+  loadPrescriptionOutput = async (patientId,prescription) => {
+    if(this.state.tourSandbox){
+      return {data:this.state.data,patient:this.state.data.patients.find(p=>p.id===patientId),prescription,signature:null};
     }
+    const epoch=this.authEpoch;
+    const result=await loadRxPrint(this.state.remoteOrganizationId,patientId,prescription.id);
+    if(epoch!==this.authEpoch)throw new Error('La sesión cambió. Abra la receta de nuevo.');
+    return {data:{organization:normalizeData({organization:result.organization}).organization},
+      patient:result.patient,prescription:result.prescription,signature:result.signature};
+  };
+
+  showPrescriptionPrint = async (popup,patientId,prescription) => {
+    popup.opener=null;
+    try{
+      const output=await this.loadPrescriptionOutput(patientId,prescription);
+      if(popup.closed)return;
+      popup.document.open();
+      popup.document.write(buildPrescriptionPrintHtml(output.data,output.patient,output.prescription,output.signature));
+      popup.document.close();
+    }catch(error){
+      popup.close();
+      this.notify(readableError(error),'danger');
+    }
+  };
+
+  printPrescription = (prescription,patientId=this.state.selectedPatientId) => {
+    const popup=window.open('','_blank','width=920,height=980');
+    if(!popup)return this.notify('El navegador bloqueó la ventana de impresión. Permita ventanas emergentes.','danger');
+    return this.showPrescriptionPrint(popup,patientId,prescription);
+  };
+
+  savePrescriptionPdf = async (prescription,patientId=this.state.selectedPatientId) => {
+    if(this.state.prescriptionPdfBusyId)return;
+    this.setState({prescriptionPdfBusyId:prescription.id});
+    try{
+      const output=await this.loadPrescriptionOutput(patientId,prescription);
+      const filename=await downloadPrescriptionPdf(output.data,output.patient,output.prescription,output.signature);
+      this.notify('PDF descargado: '+filename);
+    }catch(error){this.notify(readableError(error),'danger');}
+    finally{this.setState({prescriptionPdfBusyId:null});}
   };
 
   updateAppointmentField = async (appointmentId, field, value) => {
@@ -3060,10 +3077,11 @@ class App extends React.Component {
     const prescriptions = [...(patient.prescriptions || [])].sort((left,right)=>new Date(right.date||right.createdAt)-new Date(left.date||left.createdAt));
     return html`<div className="dashboard-grid prescriptions-view">
         <${Card} tour="prescriptions-section" className="span-12" title="Recetas del paciente" subtitle="Las recetas se conservan en el expediente. Si existe un error, anúlela con el motivo correspondiente." action=${this.can('prescriptionsCreate') ? html`<${Button} icon="prescription" onClick=${() => this.openPrescription(patient)}>Nueva receta</${Button}>` : null}>
+          ${this.canSignPrescriptions()?html`<${Button} tone="secondary" icon="edit" onClick=${()=>this.openRxSignature()}>Mi firma para recetas</${Button}>`:null}
           ${prescriptions.length ? html`<div className="prescription-list">${prescriptions.map(prescription => {
             const voided=prescription.status==='voided'||Boolean(prescription.archivedAt);
             const reason=prescription.voidReason||prescription.archiveReason||'Anulación histórica';
-            return html`<article key=${prescription.id} className=${`prescription-card ${voided?'prescription-voided':''}`}><div className="prescription-card-icon"><${Icon} name="prescription" size=${22}/></div><div><span>${prescription.number}</span><h4>${formatLongDate(prescription.date)}</h4><p>${prescription.items.length} indicación(es) · ${prescription.diagnosis || patient.diagnosis || 'Diagnóstico pendiente'}</p><small>Emitida por ${prescription.doctorName || this.state.data.organization.clinician}</small>${voided?html`<p><${Badge} tone="danger">Receta anulada</${Badge}></p><small>Motivo: ${reason}${prescription.voidedAt||prescription.archivedAt?` · ${formatDateTime(prescription.voidedAt||prescription.archivedAt)}`:''}</small>`:null}</div><div className="prescription-card-items">${prescription.items.slice(0,3).map(item=>html`<span key=${item.id}><b>${item.medication}</b> ${item.strength}</span>`)}</div>${this.can('prescriptionsEdit')&&!voided?html`<${Button} tone="secondary" icon="edit" onClick=${()=>this.editPrescription(patient,prescription)}>Editar receta</${Button}><button type="button" className="text-danger-button" onClick=${()=>this.openVoidPrescription(patient,prescription)}><${Icon} name="alert" size=${16}/> Anular receta</button>`:null}<${Button} tone="secondary" icon="print" onClick=${()=>this.printPrescription(prescription,patient.id)}>Imprimir</${Button}><${Button} tone="secondary" icon="download" disabled=${this.state.prescriptionPdfBusyId===prescription.id} onClick=${()=>this.savePrescriptionPdf(prescription,patient.id)}>${this.state.prescriptionPdfBusyId===prescription.id?'Generando PDF…':'Guardar PDF'}</${Button}></article>`;
+            return html`<article key=${prescription.id} className=${`prescription-card ${voided?'prescription-voided':''}`}><div className="prescription-card-icon"><${Icon} name="prescription" size=${22}/></div><div><span>${prescription.number}</span><h4>${formatLongDate(prescription.date)}</h4><p>${prescription.items.length} indicación(es) · ${prescription.diagnosis || patient.diagnosis || 'Diagnóstico pendiente'}</p><small>Emitida por ${prescription.doctorName || this.state.data.organization.clinician}</small>${voided?html`<p><${Badge} tone="danger">Receta anulada</${Badge}></p><small>Motivo: ${reason}${prescription.voidedAt||prescription.archivedAt?` · ${formatDateTime(prescription.voidedAt||prescription.archivedAt)}`:''}</small>`:null}</div><div className="prescription-card-items">${prescription.items.slice(0,3).map(item=>html`<span key=${item.id}><b>${item.medication}</b> ${item.strength}</span>`)}</div>${this.can('prescriptionsEdit')&&!voided?html`<${Button} tone="secondary" icon="edit" onClick=${()=>this.editPrescription(patient,prescription)}>Editar receta</${Button}><button type="button" className="text-danger-button" onClick=${()=>this.openVoidPrescription(patient,prescription)}><${Icon} name="alert" size=${16}/> Anular receta</button>`:null}${!voided && this.canSignPrescriptions() && prescription.createdBy===this.activeUser()?.id ? html`<${Button} tone="secondary" icon="check" onClick=${()=>this.openRxSignature(patient.id,prescription.id)}>Revisar y firmar</${Button}>`:null}<${Button} tone="secondary" icon="print" onClick=${()=>this.printPrescription(prescription,patient.id)}>Imprimir</${Button}><${Button} tone="secondary" icon="download" disabled=${this.state.prescriptionPdfBusyId===prescription.id} onClick=${()=>this.savePrescriptionPdf(prescription,patient.id)}>${this.state.prescriptionPdfBusyId===prescription.id?'Generando PDF…':'Guardar PDF'}</${Button}></article>`;
           })}</div>` : html`<${EmptyState} icon="prescription" title="Aún no hay recetas" text="La receta se genera con el membrete configurado por el médico." action=${this.can('prescriptionsCreate') ? html`<${Button} icon="plus" onClick=${() => this.openPrescription(patient)}>Crear primera receta</${Button}>` : null}/>`}
         </${Card}>
       </div>`;
@@ -3369,6 +3387,7 @@ class App extends React.Component {
     return html`<div className="view-enter"><${PageHeader} title="Configuración" subtitle="Su consultorio, su equipo y sus preferencias."/>
       <div className="settings-grid">
         <${Card} title="Identidad del consultorio"><h3>${org.name}</h3><p>${org.clinician}</p><p>${org.email}</p><${Button} icon="edit" onClick=${this.openClinicProfile}>Editar datos y logotipo</${Button}></${Card}>
+        ${this.canSignPrescriptions()?html`<${Card} title="Firma para recetas"><${Button} icon="edit" tone="secondary" onClick=${()=>this.openRxSignature()}>Mi firma para recetas</${Button}></${Card}>`:null}
         <${Card} title="Lectura y movimiento"><label className="setting-row setting-toggle"><span className="setting-copy"><b>Texto grande</b><small>Aumenta el tamaño de lectura en toda la aplicación.</small></span><input type="checkbox" checked=${!!s.largeText} onChange=${e=>this.updateSetting('largeText',e.target.checked)}/><span className="setting-toggle-track" aria-hidden="true"><i></i></span></label><label className="setting-row setting-toggle"><span className="setting-copy"><b>Reducir movimiento</b><small>Desactiva transiciones y animaciones decorativas.</small></span><input type="checkbox" checked=${!!s.reducedMotion} onChange=${e=>this.updateSetting('reducedMotion',e.target.checked)}/><span className="setting-toggle-track" aria-hidden="true"><i></i></span></label></${Card}>
         <${Card} className="settings-wide" tour="team-management" title="Equipo del consultorio" action=${html`<${Button} tour="team-add-user" icon="userPlus" onClick=${this.openSecretary}>Agregar usuario</${Button}>`}>
           <div className="team-list">${this.state.data.users.map(u=>html`<article className="team-member" key=${u.id}><${UserAvatar} user=${u}/><div className="team-member-main"><b>${u.name}</b><small>${u.email}</small><span>${ROLE_LABELS[u.role]||'Sin acceso'} · ${u.active?'Activo':'Sin acceso'}</span></div>${u.role!=='owner'?html`<div className="team-actions"><${Button} tone="secondary" onClick=${()=>this.openUserPermissions(u)}>Permisos</${Button}><${Button} tone="secondary" onClick=${()=>this.toggleTeamUser(u.id)}>${u.active?'Desactivar':'Activar'}</${Button}></div>`:null}</article>`)}</div>
@@ -3406,6 +3425,7 @@ class App extends React.Component {
     if (modal.type === 'calendarFeeds') return this.renderCalendarFeedsModal();
     if (modal.type === 'familyReminders') return this.renderFamilyRemindersModal();
     if (modal.type === 'planCompare') return this.renderPlanCompareModal();
+    if (modal.type === 'rxSignature') return html`<${RxSignatureDialog} key=${[this.state.remoteOrganizationId,modal.patientId,modal.rxId].join(':')} org=${this.state.remoteOrganizationId} patientId=${modal.patientId} rxId=${modal.rxId} Modal=${Modal} Button=${Button} onClose=${this.closeModal} notify=${message=>this.notify(message)}/>`;
     if (modal.type === 'prescription') return this.renderPrescriptionModal();
     if (modal.type === 'prescriptionVoid') return this.renderPrescriptionVoidModal();
     if (modal.type === 'medication') return this.renderMedicationFormModal();
