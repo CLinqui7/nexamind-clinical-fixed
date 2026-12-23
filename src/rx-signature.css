@@ -1,10 +1,9 @@
 .rx-signature-form {display:grid;gap:16px;padding:20px 24px}
-.rx-signature-form p,.rx-signature-preview {margin:0}
-.rx-signature-preview {justify-self:center;width:min(100%,360px);text-align:center}
-.rx-signature-preview img {display:block;width:100%;height:auto;border:1px solid #d8e3ed;background:white}
-.rx-signature-preview figcaption,.rx-signature-review span {display:block;color:#52677d;font-size:.85rem}
-.rx-signature-editor fieldset {margin-top:12px;border:1px solid #d8e3ed;border-radius:8px;padding:10px}
-.rx-signature-editor label {display:grid;grid-template-columns:5em minmax(70px,1fr) 3em;align-items:center;gap:8px}
-.rx-signature-review ol {padding-left:1.5em}
-.rx-signature-review li {margin-block:6px}
+.rx-signature-form p {margin:0}
+.rx-signature-review {border-bottom:1px solid #d8e3ed;padding-bottom:12px}
+.rx-signature-review span {display:block;color:#52677d;font-size:.85rem}
+.rx-signature-review ol,.rx-signature-steps {padding-left:1.5em;margin:.5em 0}
+.rx-signature-form li {margin-block:6px}
+.rx-signature-form details summary {cursor:pointer;font-weight:600}
+.rx-signature-form details p {margin:8px 0}
 .rx-signature-form .modal-actions {display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}

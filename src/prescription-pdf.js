@@ -72,7 +72,7 @@ function drawPageFooter(doc, organization, page, total) {
   doc.text(`${clean(organization.name)}  |  Página ${page} de ${total}`, 194, 284, { align: 'right' });
 }
 
-export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, prescription, signature = null) {
+export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, prescription, signature = null, {forCertificate = false} = {}) {
   if (typeof PdfConstructor !== 'function') throw new Error('No se pudo iniciar el generador PDF.');
   if (!patient || !prescription) throw new Error('No se encontró la receta para generar el PDF.');
 
@@ -80,7 +80,9 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
   // Privacy contract: only the patient's name is read for this document.
   const patientName = clean(patient.name) || 'Paciente';
   const items = sortPrescriptionItemsBySchedule(prescription.items || []);
-  const doc = new PdfConstructor({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
+  // With global compression jsPDF also tags the non-stream form dictionaries with /Filter.
+  // Acrobat then ignores the signature field. Images still get their normal compression.
+  const doc = new PdfConstructor({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: !forCertificate, putOnlyUsedFonts: true });
   doc.setProperties({
     title: clean(prescription.number) || 'Receta',
     subject: 'Receta médica',
@@ -112,12 +114,14 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
   doc.setFontSize(8.5);
   doc.setTextColor(...MUTED);
   doc.text(longDate(prescription.date), 194, 26, { align: 'right' });
+  if (forCertificate) doc.text(`Revisión ${prescription.revision || 1}`, 194, 31, { align: 'right' });
   doc.setDrawColor(...NAVY);
   doc.setLineWidth(0.8);
   doc.line(16, 46, 194, 46);
 
   let y = 52;
   const voided = prescription.status === 'voided' || Boolean(prescription.archivedAt);
+  if (forCertificate && voided) throw new Error('La receta anulada no admite firma.');
   if (voided) {
     doc.setDrawColor(...DANGER);
     doc.setTextColor(...DANGER);
@@ -234,9 +238,9 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
     y += boxHeight;
   }
 
-  const mark = !voided && signature?.image;
-  const imageHeight = mark ? 22 : 0;
-  if (y + 39 + imageHeight > 275) {
+  const mark = !forCertificate && !voided && signature?.image;
+  const signatureHeight = forCertificate ? 24 : mark ? 22 : 0;
+  if (y + 39 + signatureHeight > 275) {
     doc.addPage();
     y = 30;
   } else {
@@ -244,10 +248,21 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
   }
   doc.setDrawColor(...NAVY);
   doc.setLineWidth(0.25);
-  if (mark) {
-    if (!drawImage(doc, mark, 125.5, y + 9, 66, imageHeight)) throw new Error('No se pudo incorporar la firma en el PDF.');
-    y += imageHeight;
+  if (forCertificate) {
+    // jsPDF's AcroForm field supports /Sig. Leave /V empty for the certificate software.
+    const field = new doc.AcroForm.TextField();
+    field.FT = '/Sig';
+    field.fieldName = 'FirmaDelMedico';
+    field.Rect = [123, y + 9, 71, signatureHeight];
+    field.showWhenPrinted = true;
+    doc.addField(field);
+    Object.defineProperty(field, 'P', {get:()=>doc.internal.getPageInfo(field.page).objId + ' 0 R'});
+    // This dictionary serializes non-configurable PDF entries, including SigFlags.
+    Object.defineProperty(doc.internal.acroformPlugin.acroFormDictionaryRoot, 'SigFlags', {value:1});
+  } else if (mark && !drawImage(doc, mark, 125.5, y + 9, 66, signatureHeight)) {
+    throw new Error('No se pudo incorporar la firma histórica en el PDF.');
   }
+  y += signatureHeight;
   doc.line(123, y + 10, 194, y + 10);
   doc.setTextColor(...NAVY);
   doc.setFont('helvetica', 'bold');
@@ -257,7 +272,7 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(clean(organization.specialty), 158.5, y + 19, { align: 'center' });
-  doc.text('Firma y sello', 158.5, y + 23, { align: 'center' });
+  doc.text(forCertificate ? 'Firma digital con certificado' : 'Firma y sello', 158.5, y + 23, { align: 'center' });
 
   const total = doc.getNumberOfPages();
   for (let page = 1; page <= total; page += 1) {
@@ -267,10 +282,11 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
   return doc;
 }
 
-export async function downloadPrescriptionPdf(data, patient, prescription, signature = null) {
+export async function downloadPrescriptionPdf(data, patient, prescription, signature = null, {forCertificate = false} = {}) {
   const { jsPDF } = await import('jspdf');
-  const doc = buildPrescriptionPdfDocument(jsPDF, data, patient, prescription, signature);
-  const filename = prescriptionPdfFileName(patient, prescription);
+  const doc = buildPrescriptionPdfDocument(jsPDF, data, patient, prescription, signature, {forCertificate});
+  const originalName = prescriptionPdfFileName(patient, prescription);
+  const filename = forCertificate ? originalName.replace(/\.pdf$/, `_r${prescription.revision || 1}_para_firmar.pdf`) : originalName;
   await doc.save(filename, { returnPromise: true });
   return filename;
 }

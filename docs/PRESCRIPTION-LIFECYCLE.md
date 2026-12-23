@@ -20,9 +20,11 @@ La impresión incluye clínica, profesional, licencia, paciente, fecha, medicame
 
 ## Firma del médico
 
-En **Pacientes → expediente → Recetas**, el médico emisor puede abrir **Revisar y firmar**, comprobar el paciente y las indicaciones, y pulsar **Firmar esta receta**. La firma y el sello aparecen sobre la línea de firma en la impresión y el PDF. En **Mi firma para recetas** puede subir, girar, recortar, reemplazar o retirar su foto.
+En **Pacientes → expediente → Recetas**, el médico emisor abre **Firmar PDF con certificado**, revisa las indicaciones y pulsa **Descargar PDF para firmar**. El servidor comprueba el emisor y la revisión guardada. El PDF contiene el campo de firma digital `FirmaDelMedico` en la última página. Una corrección exige revisar y exportar la nueva versión. La anulación bloquea esta exportación.
 
-El servidor asocia la firma a la cuenta, la clínica y la revisión exacta de la receta. Conserva la imagen y el membrete utilizados al firmar. Una corrección requiere que el médico vuelva a revisar y firmar la nueva versión. Secretaría puede imprimir una receta ya firmada y corregirla con su permiso habitual. Una receta anulada se imprime con la marca de anulación y la línea de firma vacía.
+El médico abre ese PDF en Acrobat Reader, pulsa el campo, elige su ID digital y autoriza la firma en su equipo. Para mostrar su nombre y la fecha puede usar la apariencia de texto. El panel **Firmas** permite comprobar el certificado y la integridad del PDF. [Ayuda de Adobe](https://helpx.adobe.com/es/acrobat/desktop/e-sign-documents/fill-sign-documents/add-digital-sign.html)
+
+La copia guardada por Acrobat es la que se comparte con el paciente. **Adjuntar copia de Acrobat** abre el formulario de Documentos con el paciente, el número y la revisión. El expediente conserva los bytes del archivo adjunto. La descarga de la plantilla y la carga del adjunto no acreditan por sí solas una firma. Los facsímiles históricos que se hubieran aplicado continúan ligados a su revisión original.
 
 ## Compatibilidad
 
