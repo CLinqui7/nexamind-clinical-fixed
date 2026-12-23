@@ -2431,6 +2431,9 @@ class App extends React.Component {
       popup.document.open();
       popup.document.write(buildPrescriptionPrintHtml(output.data,output.patient,output.prescription,output.signature));
       popup.document.close();
+      const signatureImage=popup.document.querySelector('.signature-block img');
+      if(signatureImage)await signatureImage.decode();
+      if(!popup.closed){popup.focus();popup.print();}
     }catch(error){
       popup.close();
       this.notify(readableError(error),'danger');

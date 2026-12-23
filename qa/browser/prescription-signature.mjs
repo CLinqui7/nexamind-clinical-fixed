@@ -6,7 +6,17 @@ const origin=process.env.LINKARE_QA_ORIGIN || 'http://127.0.0.1:4173';
 assert.equal(new URL(origin).hostname,'127.0.0.1');
 const browser=await chromium.launch({channel:process.env.LINKARE_BROWSER || 'msedge',headless:true});
 const context=await browser.newContext();
-await context.addInitScript(()=>{window.print=()=>{};});
+await context.addInitScript(()=>{
+  const open=window.open.bind(window);
+  window.open=(...args)=>{
+    const child=open(...args);
+    if(child)child.print=()=>{
+      const mark=child.document.querySelector('.signature-block img');
+      child.document.documentElement.dataset.qaPrint=mark ? (mark.complete && mark.naturalWidth>0?'firmada':'incompleta') : 'sin-firma';
+    };
+    return child;
+  };
+});
 const page=await context.newPage();page.setDefaultTimeout(12000);
 const name='Paciente firma QA '+Date.now();
 const button=(n,where=page)=>where.getByRole('button',{name:n,exact:true});
@@ -23,7 +33,9 @@ async function openPatient(role){
 }
 async function popup(click){
   const [print]=await Promise.all([context.waitForEvent('page'),click()]);
-  await print.getByText(name,{exact:true}).waitFor();return print;
+  await print.getByText(name,{exact:true}).waitFor();
+  await print.locator('html[data-qa-print]').waitFor({state:'attached'});
+  assert.notEqual(await print.locator('html').getAttribute('data-qa-print'),'incompleta');return print;
 }
 async function pdfImages(){
   const wait=page.waitForEvent('download');await button('Guardar PDF').click();
