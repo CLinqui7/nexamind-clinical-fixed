@@ -72,7 +72,7 @@ function drawPageFooter(doc, organization, page, total) {
   doc.text(`${clean(organization.name)}  |  Página ${page} de ${total}`, 194, 284, { align: 'right' });
 }
 
-export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, prescription) {
+export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, prescription, signature = null) {
   if (typeof PdfConstructor !== 'function') throw new Error('No se pudo iniciar el generador PDF.');
   if (!patient || !prescription) throw new Error('No se encontró la receta para generar el PDF.');
 
@@ -234,7 +234,9 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
     y += boxHeight;
   }
 
-  if (y + 35 > 267) {
+  const mark = !voided && signature?.image;
+  const imageHeight = mark ? 22 : 0;
+  if (y + 39 + imageHeight > 275) {
     doc.addPage();
     y = 30;
   } else {
@@ -242,11 +244,15 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
   }
   doc.setDrawColor(...NAVY);
   doc.setLineWidth(0.25);
+  if (mark) {
+    if (!drawImage(doc, mark, 125.5, y + 9, 66, imageHeight)) throw new Error('No se pudo incorporar la firma en el PDF.');
+    y += imageHeight;
+  }
   doc.line(123, y + 10, 194, y + 10);
   doc.setTextColor(...NAVY);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.text(clean(prescription.doctorName || organization.clinician), 158.5, y + 15, { align: 'center' });
+  doc.text(clean((mark && signature.name) || prescription.doctorName || organization.clinician), 158.5, y + 15, { align: 'center' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
@@ -261,9 +267,9 @@ export function buildPrescriptionPdfDocument(PdfConstructor, data, patient, pres
   return doc;
 }
 
-export async function downloadPrescriptionPdf(data, patient, prescription) {
+export async function downloadPrescriptionPdf(data, patient, prescription, signature = null) {
   const { jsPDF } = await import('jspdf');
-  const doc = buildPrescriptionPdfDocument(jsPDF, data, patient, prescription);
+  const doc = buildPrescriptionPdfDocument(jsPDF, data, patient, prescription, signature);
   const filename = prescriptionPdfFileName(patient, prescription);
   await doc.save(filename, { returnPromise: true });
   return filename;
