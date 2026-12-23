@@ -18,3 +18,24 @@ test('clinic profile stores several labeled phones and prints JVPM only in the h
 test('prescription medicines are selected from active treatment and printed in intake-time order',()=>{const d=data('doctor');d.users[0].permissions={...d.users[0].permissions,clinicalView:true,prescriptionsCreate:true};d.patients[0].prescriptions=[];const items=[{id:'night',medication:'A nocturna',directions:'cada noche'},{id:'prn',medication:'B rescate',directions:'según necesidad (PRN)'},{id:'morning',medication:'Z matutina',directions:'cada mañana'},{id:'noon',medication:'C mediodía',directions:'al mediodía'}].map(item=>({...item,sourceMedicationId:'med-'+item.id}));d.patients[0].medications=items.map(item=>({id:item.sourceMedicationId,name:item.medication,dose:'10 mg',frequency:item.directions,status:'active'}));const result=savePrescription(d,'p',{date:'2026-09-21',doctorName:'Doctor QA',items});assert.deepEqual(result.prescription.items.map(item=>item.id),['morning','noon','night','prn']);assert.equal(result.data.patients[0].medications.length,4);const output=buildPrescriptionPrintHtml(d,d.patients[0],result.prescription);assert.ok(output.indexOf('Z matutina')<output.indexOf('C mediodía'));assert.ok(output.indexOf('C mediodía')<output.indexOf('A nocturna'));assert.ok(output.indexOf('A nocturna')<output.indexOf('B rescate'));});
 test('a new prescription cannot create treatment or print age, diagnosis, DX or insurance',()=>{const d=data('doctor');d.users[0].permissions={...d.users[0].permissions,clinicalView:true,prescriptionsCreate:true};Object.assign(d.patients[0],{age:47,diagnosis:'SENSITIVE_DIAGNOSIS_DO_NOT_PRINT',diagnosisCode:'SENSITIVE_DX_DO_NOT_PRINT',insurance:{hasInsurance:true,provider:'SENSITIVE_INSURER_DO_NOT_PRINT',plan:'SENSITIVE_PLAN_DO_NOT_PRINT'}});d.patients[0].medications=[];assert.throws(()=>savePrescription(d,'p',{date:'2026-09-21',items:[{medication:'Manual',directions:'cada mañana'}]}),/tratamiento activo/);const output=buildPrescriptionPrintHtml(d,d.patients[0],old);assert.match(output,/<section class="patient"><div>Paciente<b>Synthetic<\/b><\/div><\/section>/);for(const forbidden of ['Edad','Diagnóstico','Seguro médico','47 años','SENSITIVE_DIAGNOSIS_DO_NOT_PRINT','SENSITIVE_DX_DO_NOT_PRINT','SENSITIVE_INSURER_DO_NOT_PRINT','SENSITIVE_PLAN_DO_NOT_PRINT'])assert.doesNotMatch(output,new RegExp(forbidden));});
 test('downloadable prescription PDF uses a safe filename and excludes private chart fields',()=>{const d=data('doctor');Object.assign(d.patients[0],{name:'José QA',age:47,diagnosis:'SENSITIVE_DIAGNOSIS_DO_NOT_PRINT',diagnosisCode:'SENSITIVE_DX_DO_NOT_PRINT',insurance:{hasInsurance:true,provider:'SENSITIVE_INSURER_DO_NOT_PRINT'}});const doc=buildPrescriptionPdfDocument(jsPDF,d,d.patients[0],old);const bytes=Buffer.from(doc.output('arraybuffer'));const raw=bytes.toString('latin1');assert.equal(bytes.subarray(0,5).toString('ascii'),'%PDF-');assert.ok(bytes.length>1000);assert.equal(prescriptionPdfFileName(d.patients[0],old),'Receta_RX-2026-0001_Jose_QA.pdf');for(const forbidden of ['SENSITIVE_DIAGNOSIS_DO_NOT_PRINT','SENSITIVE_DX_DO_NOT_PRINT','SENSITIVE_INSURER_DO_NOT_PRINT'])assert.doesNotMatch(raw,new RegExp(forbidden));});
+test('PDF for a certificate has one empty, printable signature field and reserves space on the last page',()=>{
+  const d=data('doctor');
+  const rx={...old,items:Array.from({length:48},(_,i)=>({...old.items[0],id:'qa-'+i}))};
+  const pdf=buildPrescriptionPdfDocument(jsPDF,d,d.patients[0],rx,null,{forCertificate:true});
+  assert.ok(pdf.getNumberOfPages()>1);
+  const fields=pdf.internal.acroformPlugin.acroFormDictionaryRoot.Fields;
+  assert.equal(fields.length,1);
+  assert.equal(fields[0].FT,'/Sig');
+  assert.equal(fields[0].fieldName,'FirmaDelMedico');
+  assert.equal(fields[0].page,pdf.getNumberOfPages());
+  assert.equal(fields[0].showWhenPrinted,true);
+  assert.equal(fields[0].V,undefined);
+  const raw=Buffer.from(pdf.output('arraybuffer')).toString('latin1');
+  assert.match(raw,/\/SigFlags\s+1\b/);
+  const signatureDictionaries=raw.match(/<<[^<>]*>>/g).filter(dict=>/\/FT \/Sig\b|\/SigFlags\b/.test(dict));
+  assert.equal(signatureDictionaries.length,2);
+  for(const dict of signatureDictionaries) assert.doesNotMatch(dict,/\/Filter\b/);
+  assert.match(signatureDictionaries.find(dict=>dict.includes('/FT /Sig')),/\/P \d+ 0 R/);
+  assert.doesNotMatch(raw,/\/ByteRange\s*\[/);
+  assert.throws(()=>buildPrescriptionPdfDocument(jsPDF,d,d.patients[0],{...rx,status:'voided'},null,{forCertificate:true}),/anulada/);
+});

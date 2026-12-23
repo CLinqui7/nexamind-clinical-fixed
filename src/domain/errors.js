@@ -12,8 +12,6 @@ export function readableError(error) {
     APPOINTMENT_NOT_FOUND:'El evento ya no está disponible. Actualice la agenda.',
     INVALID_APPOINTMENT_DELETE:'Falta información del evento. Actualice la agenda antes de eliminarlo.',
     SIGNED_NOTE_IMMUTABLE:'La nota ya está firmada y no puede reemplazarse. Registre una nueva nota o adenda.',
-    RX_SIGNATURE_CHANGED:'La firma guardada cambió. Vuelva a abrir la receta para revisarla.',
-    RX_SIGNATURE_IMAGE_INVALID:'La imagen no se pudo guardar. Seleccione otra foto o ajuste el recorte.',
     RX_REVIEW_CHANGED:'La receta o sus datos de impresión cambiaron. Vuelva a abrirla y revise la versión actual.',
     RX_OTHER_AUTHOR:'Solo el médico que emitió esta receta puede firmarla.',
     RX_NOT_FOUND:'La receta ya no está disponible. Vuelva al expediente.',
